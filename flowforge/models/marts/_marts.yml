@@ -1,0 +1,12 @@
+version: 2
+
+models:
+  - name: mart_account_overview
+    columns:
+      - name: hubspot_company_id
+        tests:
+          - unique
+          - not_null
+          - relationships:
+              to: ref('int_account_identity')
+              field: hubspot_company_id

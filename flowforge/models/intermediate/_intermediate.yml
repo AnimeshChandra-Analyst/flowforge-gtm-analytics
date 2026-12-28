@@ -1,0 +1,16 @@
+version: 2
+
+models:
+  - name: int_account_identity
+    columns:
+      - name: hubspot_company_id
+        tests:
+          - unique
+          - not_null
+
+  - name: int_account_subscription
+    columns:
+      - name: hubspot_company_id
+        tests:
+          - unique
+          - not_null
