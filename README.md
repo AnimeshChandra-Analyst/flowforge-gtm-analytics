@@ -19,7 +19,7 @@ checked against the truth afterwards instead of simply asserted.
 ## Repo layout
 
 ```
-flowforge/      the dbt project (models, snapshots, seeds, macros)
+flowforge/      the dbt project (models, tests, snapshots, seeds, macros)
 scripts/        the simulator, the extractor and reverse ETL
 .github/        the daily GitHub Actions workflow
 ```
@@ -202,6 +202,23 @@ time, so "what was this account paying last week?" is answerable.
 **Seed**: `plans.csv` maps Stripe price ids to plan names, ranks, seat limits
 and monthly credits.
 
+### Tests
+
+Eight dbt tests run at the end of the daily workflow:
+
+| Model | Test | What it protects |
+|---|---|---|
+| `int_account_identity` | `unique`, `not_null` on company id | one row per company |
+| `int_account_subscription` | `unique`, `not_null` on company id | one subscription row per company, so MRR isn't counted twice |
+| `mart_account_overview` | `unique`, `not_null` on company id | one row per account in the table the app reads |
+| `mart_account_overview` | `relationships` to `int_account_identity` | every account is a real company |
+| `mart_revenue_movements` and `mart_account_overview` | `assert_revenue_reconciles` (custom) | latest ending MRR equals total current MRR |
+
+The first seven check the shape of the data. The last one checks the meaning:
+two models work out MRR in different ways, and they have to agree. It has
+caught two real problems so far, both described under "Things discovered
+while building".
+
 ---
 
 ## The app: FlowForge Account Hub
@@ -268,8 +285,11 @@ strategies firsthand. In a job, a managed tool like Fivetran or Airbyte would
 usually be the better default for standard sources.
 
 **Why full refresh.** Every extract run pulls everything and replaces the
-table. At a few hundred records it takes seconds and it cannot produce gaps or
-duplicates. Incremental loading would be the answer at a much larger scale,
+table. At a few hundred records it takes seconds, and a rerun can't leave
+duplicates behind. The catch is that anything the source stops listing also
+disappears from the raw table, which is how cancelled subscriptions went
+missing (see "Stripe stops listing old cancelled subscriptions" below).
+Incremental loading would be the answer at a much larger scale,
 using each object's last-modified timestamp.
 
 **Why there is a snapshot as well as full refresh.** Those are two different
@@ -454,9 +474,9 @@ Pro and upgraded to Team was counted as $100 of new revenue, and then the
 snapshot added the $80 upgrade on top. New MRR now uses the price a
 subscription had the first time the snapshot recorded it, and free to paid
 conversions count as new rather than expansion. Ending MRR now reconciles
-exactly with total current MRR. That reconciliation is the check worth keeping
-as a test, since two pages showing different totals is the kind of thing
-nobody notices for months.
+exactly with total current MRR. That check is now a dbt test,
+`assert_revenue_reconciles`, since two pages showing different totals is the
+kind of thing nobody notices for months.
 
 **Growth is coming from existing customers.** In the week of 28 September,
 $1,680 of the MRR increase came from upgrades and only $320 from new
@@ -518,6 +538,32 @@ drifted apart. Fixed by attaching billing with a budget alert and checking no
 table had picked up an expiry date. The five day gap in usage also makes
 health look worse than reality for a couple of weeks afterwards: an outage
 shows up in the data as a fake change in customer behaviour.
+
+**Stripe stops listing old cancelled subscriptions.** About 30 days after a
+cancellation, the subscription stopped coming back from the API (seen in test
+mode). Full refresh then dropped it from the raw table too. The revenue model
+took starts and cancellations from current subscriptions but upgrades from the
+snapshot, so the upgrades stayed behind with nothing to cancel them out, and
+ending MRR drifted $160 to $280 above the real total. The model now takes
+everything from the snapshot, which keeps every version even after Stripe
+forgets it.
+
+**Missing subscriptions made churned accounts look healthy.** The same
+vanished subscriptions left 16 churned accounts with an empty status. Null
+isn't false, so they slipped past the churned rule and landed in "healthy
+paying". A missing status now counts as not active.
+
+**The outage left orphans that caused trouble two weeks later.** During the
+billing outage the simulator created 35 companies in HubSpot and Stripe, then
+crashed before saving them to the answer key. The name generator only checks
+the answer key, so it later reused some of those names. Name matching then
+linked one company to two Stripe customers, and the overview had 703 rows for
+685 companies. The reconciliation test caught it as a $20 gap. The orphans were
+removed with `cleanup_orphans.py`. The duplicates had also reached the
+snapshot, where the next run failed with `UPDATE/MERGE must match at most one
+source row`. That was fixed by backing up the snapshot and deleting the four
+extra rows. The reconciliation test only said that something was off, not where,
+which is why the `unique` tests exist now.
 
 ---
 
@@ -581,9 +627,9 @@ health status is based on incomplete history.
 
 **Revenue history starts when the simulation started.** Stripe does not allow
 backdated billing, so week over week revenue comparisons only become
-meaningful after a few weeks of the daily job running. Expansion and
-contraction specifically depend on the snapshot, which only records changes
-from the day it was first run.
+meaningful after a few weeks of the daily job running. All revenue movements
+come from the snapshot, which only records changes from the day it was first
+run.
 
 **Churned MRR uses the plan price at cancellation, not at peak.** An account
 that downgraded from Team to Pro before leaving is recorded as $20 of churn
@@ -615,6 +661,11 @@ skip the run if today already has events.
 
 **Reverse ETL never closes deals.** A PQL that later churns keeps its open
 deal, and a company with any deal, even Closed Lost, never gets a new one.
+
+**The name generator only checks the answer key.** A company that exists in
+HubSpot or Stripe but not in the answer key can have its name reused, and name
+matching could then link one company to two customers. The `unique` tests would
+catch it, but it should be prevented at the source.
 
 **Tests run after reverse ETL.** If a test caught bad data, it would already be
 in HubSpot. Switching to `dbt build` before reverse ETL fixes that.
@@ -671,15 +722,20 @@ day isn't over. The chart should end at yesterday or mark today as partial.
 - Credit usage on 30 days, soft limits, $0 invoices excluded
 - Company name generator that can't run out
 - Recovered from the November billing outage
+- Revenue model rebuilt on the snapshot, so it survives Stripe dropping old
+  cancelled subscriptions
+- Eight dbt tests: grain, relationships and revenue reconciliation
+- Orphan records from the outage cleaned up
 
 **Next**
 
-- dbt tests and documentation, including a test that ending MRR equals
-  total current MRR
+- dbt documentation: descriptions for models and columns
 - `dbt build` before reverse ETL, so a failed test stops bad data reaching
   HubSpot
 - A "usage below 15% of the plan" rule in the health score
 - Make the daily simulator safe to rerun, and pin package versions
+- Stop name matching from picking Stripe customers that already matched by id,
+  and check new names against HubSpot too
 - The simulator playing the sales rep, so deals move through the pipeline
 
 ---
@@ -690,6 +746,7 @@ day isn't over. The chart should end at yesterday or mark today as partial.
 |---|---|
 | `scripts/seed_world.py` | Creates the starting 200 companies. Run once. |
 | `scripts/cleanup_seed.py` | Deletes everything the seed created. |
+| `scripts/cleanup_orphans.py` | Finds and removes HubSpot and Stripe records missing from the answer key. Asks before deleting. |
 | `scripts/generate_usage.py` | Backfills 30 days of usage events. Run once. |
 | `scripts/daily_simulate.py` | Moves the world forward one day. |
 | `scripts/extract.py` | Pulls HubSpot and Stripe into BigQuery. |
