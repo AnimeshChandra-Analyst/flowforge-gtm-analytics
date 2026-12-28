@@ -2,6 +2,14 @@
 
 An end to end analytics engineering project built on a simulated SaaS company.
 
+- **What it is:** a fake SaaS company running in real tools, and the data pipeline behind it. It shows who sales should call, which customers might leave, and where revenue growth comes from. [See the live app](https://flowforge-account-hub.lovable.app)
+- **Stack:** Python, SQL, dbt, BigQuery, GitHub Actions, HubSpot API, Stripe API, Lovable
+- **dbt:** 14 models, a subscription history snapshot, and 8 tests that run daily
+- **Reverse ETL:** account health, usage and new sales leads go back into HubSpot every day
+- **A bug worth reading about:** a revenue test caught a $20 mismatch, which led back to duplicate accounts from a five day outage. The full story is under "Things discovered while building"
+
+---
+
 A Python simulator runs a fictional business called FlowForge inside real
 tools (HubSpot free CRM and Stripe test mode). A separate pipeline then does
 what a real data team would do: extract that data into BigQuery, model it with
@@ -455,7 +463,8 @@ generate almost no usage, both of which is correct behaviour rather than luck.
 
 **Two 14 day windows have to be equal length.** An earlier version compared
 the last 14 days against a 16 day window, which makes usage look like it
-dropped even when it was flat.
+dropped even when it was flat. That was fixed, but the windows are still one
+day apart (15 and 14), see "Known limitations".
 
 **A case statement cannot reference an alias defined in the same select.**
 The fix is a separate CTE that does the coalescing first, which also keeps
@@ -779,6 +788,9 @@ python scripts/reverse_etl.py
 Order matters: the snapshot reads views, so it can run first and capture
 today's changes before the marts rebuild. Reverse ETL reads the marts, so it
 has to come after `dbt run`.
+
+Locally the tests run before reverse ETL, which is the safer order. The daily
+workflow still runs them last, and changing that is on the "Next" list.
 
 ## Stack
 
