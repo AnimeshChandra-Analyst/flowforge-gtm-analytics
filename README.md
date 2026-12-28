@@ -215,9 +215,9 @@ Eight dbt tests run at the end of the daily workflow:
 | `mart_revenue_movements` and `mart_account_overview` | `assert_revenue_reconciles` (custom) | latest ending MRR equals total current MRR |
 
 The first seven check the shape of the data. The last one checks the meaning:
-two models work out MRR in different ways, and they have to agree. It has
-caught two real problems so far, both described under "Things discovered
-while building".
+two models work out MRR in different ways, and they have to agree. It was
+written after a $160 to $280 revenue gap, and has since caught a $20 one. Both
+are described under "Things discovered while building".
 
 ---
 
