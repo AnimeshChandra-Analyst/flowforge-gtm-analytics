@@ -548,9 +548,9 @@ table had picked up an expiry date. The five day gap in usage also makes
 health look worse than reality for a couple of weeks afterwards: an outage
 shows up in the data as a fake change in customer behaviour.
 
-**Stripe stops listing old cancelled subscriptions.** About 30 days after a
-cancellation, the subscription stopped coming back from the API (seen in test
-mode). Full refresh then dropped it from the raw table too. The revenue model
+**Stripe stops listing old cancelled subscriptions.** In test mode, Stripe
+deletes a cancelled subscription and its invoices after 30 days, so it stops
+coming back from the API. Live mode doesn't do this. Full refresh then dropped it from the raw table too. The revenue model
 took starts and cancellations from current subscriptions but upgrades from the
 snapshot, so the upgrades stayed behind with nothing to cancel them out, and
 ending MRR drifted $160 to $280 above the real total. The model now takes
@@ -574,29 +574,39 @@ source row`. That was fixed by backing up the snapshot and deleting the four
 extra rows. The reconciliation test only said that something was off, not where,
 which is why the `unique` tests exist now.
 
+**Stripe cancels test subscriptions after 90 days.** This is Stripe's data
+retention policy for test mode, and live subscriptions aren't affected. The
+companies created in the first week all reached 90 days in the week of 21
+December: 208 subscriptions worth $6,040 a month were cancelled at exactly 90
+days old, against 6 real cancellations. Every test still passed, because
+both revenue models agreed on the same wrong picture: reconciling proves the
+numbers match each other, not that they make sense. It keeps happening as each
+day's signups reach 90 days. Subscriptions can be excluded by hand, but only
+50 at a time, so the simulator needs to handle it.
+
 ---
 
 ## Current state
 
-As of 17 November 2026, about seven weeks into the daily simulation:
+As of 28 December 2026, about three months into the daily simulation:
 
 | Segment | Accounts | Current MRR |
 |---|---|---|
-| Healthy paying | 96 | $3,640 |
-| Watch | 45 | $3,380 |
-| Sales opportunity (PQL) | 29 | $2,160 |
-| At risk | 6 | $440 |
-| Active free | 119 | $0 |
-| Dormant free | 300 | $0 |
-| Churned | 13 | $0 |
+| Healthy paying | 121 | $6,500 |
+| Sales opportunity (PQL) | 63 | $5,000 |
+| Watch | 3 | $60 |
+| At risk | 2 | $40 |
+| Active free | 159 | $0 |
+| Dormant free | 284 | $0 |
+| Churned | 259 | $0 |
 
-608 accounts and $9,620 MRR, up from 230 accounts and $2,720 on 29 September.
+891 accounts and $11,600 MRR, up from 230 accounts and $2,720 on 29 September.
 
-The watch and at risk numbers are higher than usual right now. The pipeline
-was down from 10 to 14 November (see the billing outage above), so there's a
-five day gap in usage. Health compares the last 14 days with the 14 before, so
-the gap looks like a drop in usage for a couple of weeks, even though nothing
-changed. It should settle by early December.
+**The churned number isn't real customer behaviour.** MRR reached $15,680 in
+the week of 14 December, then $6,460 churned in the week of 21 December, when
+a normal week is under $400. Stripe cancels every test subscription 90 days
+after it was created, and that week the first 200 companies hit that age. See
+"Stripe cancels test subscriptions after 90 days" above.
 
 ### Early snapshot
 
@@ -739,6 +749,9 @@ day isn't over. The chart should end at yesterday or mark today as partial.
 **Next**
 
 - dbt documentation: descriptions for models and columns
+- Replace test subscriptions before Stripe's 90 day limit, without counting the
+  switch as churn and new revenue
+- A test that warns when weekly churn is far above normal
 - `dbt build` before reverse ETL, so a failed test stops bad data reaching
   HubSpot
 - A "usage below 15% of the plan" rule in the health score
